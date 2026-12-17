@@ -39,6 +39,22 @@ void test_servo_out_of_bounds_clamping(void) {
     TEST_ASSERT_EQUAL_UINT32(2048, servo_angle_to_duty(360));
 }
 
+void test_press_mode_selects_command(void) {
+    TEST_ASSERT_TRUE(switch_should_press(PRESS_ON_BOTH, CMD_ON));
+    TEST_ASSERT_TRUE(switch_should_press(PRESS_ON_BOTH, CMD_OFF));
+    TEST_ASSERT_TRUE(switch_should_press(PRESS_ON_TRUE, CMD_ON));
+    TEST_ASSERT_FALSE(switch_should_press(PRESS_ON_TRUE, CMD_OFF));
+    TEST_ASSERT_FALSE(switch_should_press(PRESS_ON_FALSE, CMD_ON));
+    TEST_ASSERT_TRUE(switch_should_press(PRESS_ON_FALSE, CMD_OFF));
+}
+
+void test_press_mode_rejects_errors(void) {
+    for (int mode = PRESS_ON_BOTH; mode <= PRESS_ON_FALSE; mode++) {
+        TEST_ASSERT_FALSE(switch_should_press((press_mode_t)mode, CMD_ERROR_INVALID));
+        TEST_ASSERT_FALSE(switch_should_press((press_mode_t)mode, CMD_ERROR_NULL));
+    }
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_parse_valid_commands);
@@ -46,5 +62,7 @@ int main(void) {
     RUN_TEST(test_parse_boundary_and_null);
     RUN_TEST(test_servo_valid_angles);
     RUN_TEST(test_servo_out_of_bounds_clamping);
+    RUN_TEST(test_press_mode_selects_command);
+    RUN_TEST(test_press_mode_rejects_errors);
     return UNITY_END();
 }

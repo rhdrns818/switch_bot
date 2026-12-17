@@ -1,0 +1,28 @@
+menu "SwitchBot"
+
+    choice SWITCHBOT_PRESS_MODE
+        prompt "When this unit presses the switch"
+        default SWITCHBOT_PRESS_ON_BOTH
+        help
+            스위치 좌/우에 1대씩 부착하는 구조에서 이 기기가 맡는 방향을 고른다.
+            1대로 벤치 테스트할 때는 BOTH를 사용한다.
+
+        config SWITCHBOT_PRESS_ON_BOTH
+            bool "ON and OFF commands (single-unit bench test)"
+        config SWITCHBOT_PRESS_ON_TRUE
+            bool "ON command only (unit on the ON side)"
+        config SWITCHBOT_PRESS_ON_FALSE
+            bool "OFF command only (unit on the OFF side)"
+    endchoice
+
+    config SWITCHBOT_PRESS_ANGLE
+        int "Press angle (degrees)"
+        range 1 180
+        default 90
+
+    config SWITCHBOT_MOVE_TIME_MS
+        int "Time allowed for each servo move (ms)"
+        range 100 3000
+        default 500
+
+endmenu

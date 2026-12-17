@@ -20,7 +20,8 @@ uint32_t servo_angle_to_duty(int angle);
 // 하드웨어 제어 함수 (LEDC 연동)
 esp_err_t servo_init(int gpio_num);
 esp_err_t servo_set_angle(int angle);
+// PWM 출력을 멈춰 서보 유지 전류를 없앰 (다음 servo_set_angle에서 다시 출력)
+esp_err_t servo_release(void);
+#endif // ESP_PLATFORM
 
 #endif // SERVO_CONTROL_H
-
-#endif

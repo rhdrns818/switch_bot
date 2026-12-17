@@ -66,6 +66,11 @@ jobs:
 
       - name: Set Target & Build
         run: |
+          # 실제 접속 정보는 저장소에 없으므로 빌드용 예시 값을 만든다
+          printf '%s\n' \
+            '#define WIFI_SSID   "ci"' \
+            '#define WIFI_PASS   "ci-password"' \
+            '#define MQTT_BROKER "mqtt://127.0.0.1:1883"' > main/secrets.h
           . $IDF_PATH/export.sh
           idf.py set-target esp32c3
           idf.py build
