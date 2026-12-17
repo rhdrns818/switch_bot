@@ -59,13 +59,18 @@ jobs:
     needs: static-analysis # 정적 분석 통과 시에만 빌드 수행
     runs-on: ubuntu-latest
     container:
-      image: espressif/idf:latest # 로컬 ESP-IDF 버전에 맞춰 v5.3 등으로 고정 가능
+      image: espressif/idf:v5.5.5 # 로컬 ESP-IDF 버전과 동일하게 고정 (v6부터 mqtt_client.h가 기본 구성에서 제외됨)
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set Target & Build
         run: |
+          # 실제 접속 정보는 저장소에 없으므로 빌드용 예시 값을 만든다
+          printf '%s\n' \
+            '#define WIFI_SSID   "ci"' \
+            '#define WIFI_PASS   "ci-password"' \
+            '#define MQTT_BROKER "mqtt://127.0.0.1:1883"' > main/secrets.h
           . $IDF_PATH/export.sh
           idf.py set-target esp32c3
           idf.py build

@@ -25,3 +25,13 @@ switch_command_t parse_mqtt_command(const char* topic, size_t topic_len, const c
     // 정의되지 않은 페이로드 수신 시 에러 처리
     return CMD_ERROR_INVALID;
 }
+
+bool switch_should_press(press_mode_t mode, switch_command_t cmd) {
+    if (cmd == CMD_ON) {
+        return mode == PRESS_ON_BOTH || mode == PRESS_ON_TRUE;
+    }
+    if (cmd == CMD_OFF) {
+        return mode == PRESS_ON_BOTH || mode == PRESS_ON_FALSE;
+    }
+    return false;
+}

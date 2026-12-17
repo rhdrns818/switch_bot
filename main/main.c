@@ -2,7 +2,9 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
 #include "esp_log.h"
+#include "esp_pm.h"
 #include "esp_wifi.h"
 #include "nvs_flash.h"
 #include "esp_event.h"
@@ -11,21 +13,71 @@
 
 #include "switch_parser.h"
 #include "servo_control.h"
+#include "secrets.h"  // WIFI_SSID, WIFI_PASS, MQTT_BROKER
 
 // 네트워크 및 하드웨어 설정
-#define WIFI_SSID        "MY_WIFI_SSID"
-#define WIFI_PASS        "MY_WIFI_PASSWORD"
-#define MQTT_BROKER      "mqtt://192.168.0.46:1883"
-
 #define TOPIC_SUB_SET    "robot/switch/set"
 #define TOPIC_PUB_GET    "robot/switch/get"
 
 #define SERVO_GPIO       4
-#define SERVO_ANGLE_OFF  0
-#define SERVO_ANGLE_ON   90
+#define SERVO_ANGLE_REST   0
+#define SERVO_ANGLE_PRESS  CONFIG_SWITCHBOT_PRESS_ANGLE
+#define SERVO_MOVE_TIME_MS CONFIG_SWITCHBOT_MOVE_TIME_MS
+#define SERVO_QUEUE_LEN    4
+
+#if CONFIG_SWITCHBOT_PRESS_ON_TRUE
+#define PRESS_MODE       PRESS_ON_TRUE
+#elif CONFIG_SWITCHBOT_PRESS_ON_FALSE
+#define PRESS_MODE       PRESS_ON_FALSE
+#else
+#define PRESS_MODE       PRESS_ON_BOTH
+#endif
 
 static const char *TAG = "SWITCH_BOT";
 static esp_mqtt_client_handle_t mqtt_client = NULL;
+static QueueHandle_t servo_queue = NULL;
+static esp_pm_lock_handle_t servo_pm_lock = NULL;
+
+// 지정 각도로 이동하고 도달할 때까지 대기
+static esp_err_t servo_move(int angle) {
+    esp_err_t err = servo_set_angle(angle);
+    if (err == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(SERVO_MOVE_TIME_MS));
+    }
+    return err;
+}
+
+// 하드웨어 제어 태스크: 큐에서 대기하다가 명령이 오면 누르고 0도로 복귀
+static void servo_task(void *arg) {
+    switch_command_t cmd;
+
+    // LEDC PWM은 APB 클럭 변경과 Light Sleep의 영향을 받으므로 서보가 움직이는 동안 막아 둔다
+    esp_pm_lock_acquire(servo_pm_lock);
+    if (servo_move(SERVO_ANGLE_REST) != ESP_OK) {
+        ESP_LOGE(TAG, "서보모터 초기 위치 정렬 실패");
+    }
+    servo_release();
+    esp_pm_lock_release(servo_pm_lock);
+
+    while (true) {
+        xQueueReceive(servo_queue, &cmd, portMAX_DELAY);
+
+        esp_pm_lock_acquire(servo_pm_lock);
+        esp_err_t press_err = servo_move(SERVO_ANGLE_PRESS);
+        esp_err_t rest_err = servo_move(SERVO_ANGLE_REST);  // 누르기에 실패해도 복귀는 시도
+        servo_release();
+        esp_pm_lock_release(servo_pm_lock);
+
+        if (press_err == ESP_OK && rest_err == ESP_OK) {
+            const char *state = (cmd == CMD_ON) ? "true" : "false";
+            ESP_LOGI(TAG, "[제어] 스위치 %s 완료 (%d도 타격 후 복귀)", state, SERVO_ANGLE_PRESS);
+            esp_mqtt_client_publish(mqtt_client, TOPIC_PUB_GET, state, 0, 0, 0);
+        } else {
+            ESP_LOGE(TAG, "서보모터 제어 실패 (누름: %s, 복귀: %s)",
+                     esp_err_to_name(press_err), esp_err_to_name(rest_err));
+        }
+    }
+}
 
 // MQTT 이벤트 핸들러
 static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data) {
@@ -47,22 +99,13 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
                 event->data, (size_t)event->data_len
             );
 
-            if (cmd == CMD_ON) {
-                ESP_LOGI(TAG, "[제어] 스위치 ON -> 서보 %d도 이동", SERVO_ANGLE_ON);
-                if (servo_set_angle(SERVO_ANGLE_ON) == ESP_OK) {
-                    esp_mqtt_client_publish(mqtt_client, TOPIC_PUB_GET, "true", 0, 0, 0);
-                } else {
-                    ESP_LOGE(TAG, "서보모터 제어 실패 (ON)");
-                }
-            } else if (cmd == CMD_OFF) {
-                ESP_LOGI(TAG, "[제어] 스위치 OFF -> 서보 %d도 이동", SERVO_ANGLE_OFF);
-                if (servo_set_angle(SERVO_ANGLE_OFF) == ESP_OK) {
-                    esp_mqtt_client_publish(mqtt_client, TOPIC_PUB_GET, "false", 0, 0, 0);
-                } else {
-                    ESP_LOGE(TAG, "서보모터 제어 실패 (OFF)");
-                }
-            } else {
+            if (cmd < 0) {
                 ESP_LOGW(TAG, "유효하지 않은 명령 수신 (에러 코드: %d) -> 폐기(Drop)", cmd);
+            } else if (!switch_should_press(PRESS_MODE, cmd)) {
+                ESP_LOGI(TAG, "이 기기가 담당하지 않는 명령 -> 무시");
+            } else if (xQueueSend(servo_queue, &cmd, 0) != pdTRUE) {
+                // MQTT 태스크는 서보 동작을 기다리지 않는다
+                ESP_LOGW(TAG, "서보 명령 큐가 가득 참 -> 폐기(Drop)");
             }
             break;
         }
@@ -102,10 +145,12 @@ void app_main(void) {
     }
     ESP_ERROR_CHECK(ret);
 
-    // 2. 서보모터 초기화 및 초기 위치(OFF) 정렬
+    // 2. 서보모터 초기화 및 제어 태스크 시작 (태스크가 초기 위치로 정렬)
     ESP_ERROR_CHECK(servo_init(SERVO_GPIO));
-    ESP_ERROR_CHECK(servo_set_angle(SERVO_ANGLE_OFF));
-    ESP_LOGI(TAG, "서보모터 초기화 완료 (GPIO %d, 초기 각도 %d도)", SERVO_GPIO, SERVO_ANGLE_OFF);
+    ESP_ERROR_CHECK(esp_pm_lock_create(ESP_PM_APB_FREQ_MAX, 0, "servo", &servo_pm_lock));
+    servo_queue = xQueueCreate(SERVO_QUEUE_LEN, sizeof(switch_command_t));
+    ESP_ERROR_CHECK(servo_queue != NULL ? ESP_OK : ESP_ERR_NO_MEM);
+    ESP_ERROR_CHECK(xTaskCreate(servo_task, "servo_task", 3072, NULL, 5, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 
     // 3. 네트워크 인터페이스 및 이벤트 루프 초기화
     ESP_ERROR_CHECK(esp_netif_init());
@@ -135,4 +180,13 @@ void app_main(void) {
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
     ESP_ERROR_CHECK(esp_wifi_start());
+
+    // 6. 절전: Wi-Fi 연결은 유지하고 유휴 시간에는 모뎀과 CPU를 재운다
+    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_MIN_MODEM));
+    esp_pm_config_t pm_cfg = {
+        .max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
+        .min_freq_mhz = CONFIG_XTAL_FREQ,
+        .light_sleep_enable = true,
+    };
+    ESP_ERROR_CHECK(esp_pm_configure(&pm_cfg));
 }

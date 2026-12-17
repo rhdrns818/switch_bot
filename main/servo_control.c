@@ -64,4 +64,12 @@ esp_err_t servo_set_angle(int angle) {
     }
     return ledc_update_duty(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL);
 }
+
+esp_err_t servo_release(void) {
+    esp_err_t err = ledc_set_duty(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL, 0);
+    if (err != ESP_OK) {
+        return err;
+    }
+    return ledc_update_duty(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL);
+}
 #endif // ESP_PLATFORM

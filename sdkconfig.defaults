@@ -1,0 +1,10 @@
+CONFIG_IDF_TARGET="esp32c3"
+
+# 로그/플래시는 보드의 USB-C(USB Serial/JTAG)로 사용
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# Wi-Fi 연결을 유지한 채 대기 전력 절감 (Modem Sleep + 자동 Light Sleep)
+CONFIG_PM_ENABLE=y
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
+# USB가 연결된 동안에는 Light Sleep에 들어가지 않아 로그가 끊기지 않음
+CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION=y

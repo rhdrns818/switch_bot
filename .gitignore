@@ -79,3 +79,6 @@ Desktop.ini
 
 # VS Code local settings
 .vscode/
+
+# Wi-Fi / MQTT 접속 정보 (각자 로컬에서 작성)
+secrets.h
