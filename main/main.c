@@ -20,7 +20,7 @@
 #define TOPIC_PUB_GET    "robot/switch/get"
 
 #define SERVO_GPIO       4
-#define SERVO_ANGLE_REST   0
+#define SERVO_ANGLE_REST   CONFIG_SWITCHBOT_REST_ANGLE
 #define SERVO_ANGLE_PRESS  CONFIG_SWITCHBOT_PRESS_ANGLE
 #define SERVO_MOVE_TIME_MS CONFIG_SWITCHBOT_MOVE_TIME_MS
 #define SERVO_QUEUE_LEN    4
@@ -186,7 +186,11 @@ void app_main(void) {
     esp_pm_config_t pm_cfg = {
         .max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
         .min_freq_mhz = CONFIG_XTAL_FREQ,
+#if CONFIG_SWITCHBOT_LIGHT_SLEEP
         .light_sleep_enable = true,
+#else
+        .light_sleep_enable = false,
+#endif
     };
     ESP_ERROR_CHECK(esp_pm_configure(&pm_cfg));
 }

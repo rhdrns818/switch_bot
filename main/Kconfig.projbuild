@@ -15,14 +15,30 @@ menu "SwitchBot"
             bool "OFF command only (unit on the OFF side)"
     endchoice
 
+    config SWITCHBOT_REST_ANGLE
+        int "Rest angle (degrees)"
+        range 0 180
+        default 0
+        help
+            평소 대기하는 각도. 누른 뒤 이 각도로 돌아온다.
+
     config SWITCHBOT_PRESS_ANGLE
         int "Press angle (degrees)"
-        range 1 180
+        range 0 180
         default 90
+        help
+            스위치를 누르는 각도. 대기 각도와 달라야 한다.
 
     config SWITCHBOT_MOVE_TIME_MS
         int "Time allowed for each servo move (ms)"
         range 100 3000
         default 500
+
+    config SWITCHBOT_LIGHT_SLEEP
+        bool "Enable automatic light sleep on battery"
+        default y
+        help
+            대기 중 자동 Light Sleep으로 전력을 줄인다.
+            끄면 Modem Sleep만 사용한다 (소비 전류 증가).
 
 endmenu
