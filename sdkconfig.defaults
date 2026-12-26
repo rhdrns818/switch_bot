@@ -8,3 +8,6 @@ CONFIG_PM_ENABLE=y
 CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
 # USB가 연결된 동안에는 Light Sleep에 들어가지 않아 로그가 끊기지 않음
 CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION=y
+
+# 프로그램이 멈추면(Task Watchdog) 경고만 남기지 않고 재부팅
+CONFIG_ESP_TASK_WDT_PANIC=y

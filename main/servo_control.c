@@ -20,6 +20,7 @@ uint32_t servo_angle_to_duty(int angle) {
 
 #ifdef ESP_PLATFORM
 #include "driver/ledc.h"
+#include "driver/gpio.h"
 
 #define SERVO_LEDC_MODE       LEDC_LOW_SPEED_MODE
 #define SERVO_LEDC_TIMER      LEDC_TIMER_0
@@ -53,7 +54,19 @@ esp_err_t servo_init(int gpio_num) {
         .duty           = 0,
         .hpoint         = 0
     };
-    return ledc_channel_config(&ch_conf);
+    err = ledc_channel_config(&ch_conf);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    // 3. Light Sleep 중에는 모든 GPIO가 분리(floating)되어(CONFIG_PM_SLP_DISABLE_GPIO)
+    //    신호선 잡음을 서보가 각도 명령으로 읽고 제멋대로 움직인다.
+    //    잠든 동안에는 이 핀을 풀다운 입력으로 두어 LOW로 고정한다.
+    err = gpio_sleep_set_direction(gpio_num, GPIO_MODE_INPUT);
+    if (err != ESP_OK) {
+        return err;
+    }
+    return gpio_sleep_set_pull_mode(gpio_num, GPIO_PULLDOWN_ONLY);
 }
 
 esp_err_t servo_set_angle(int angle) {
