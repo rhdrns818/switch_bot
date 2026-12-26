@@ -18,6 +18,13 @@ uint32_t servo_angle_to_duty(int angle) {
     return duty;
 }
 
+int servo_ramp_angle(int from, int to, int step, int steps) {
+    if (steps <= 0 || step >= steps) {
+        return to;
+    }
+    return from + (to - from) * step / steps;
+}
+
 #ifdef ESP_PLATFORM
 #include "driver/ledc.h"
 #include "driver/gpio.h"

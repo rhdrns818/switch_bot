@@ -16,6 +16,9 @@
 // 순수 연산 함수 (단위 테스트 대상)
 uint32_t servo_angle_to_duty(int angle);
 
+// from에서 to까지 steps단계로 나눠 움직일 때 step번째(1부터) 각도
+int servo_ramp_angle(int from, int to, int step, int steps);
+
 #ifdef ESP_PLATFORM
 // 하드웨어 제어 함수 (LEDC 연동)
 esp_err_t servo_init(int gpio_num);

@@ -75,6 +75,34 @@ void test_offline_restart_disabled(void) {
     TEST_ASSERT_FALSE(recovery_offline_tick(false, 30, 0, &offline_s));
 }
 
+void test_arm_returns_only_when_interrupted(void) {
+    arm_state_t s = {0};  // 전원이 꺼졌다 켜져 기록이 없는 상태
+    TEST_ASSERT_FALSE(arm_state_should_return(&s));
+    arm_state_leave(&s);
+    TEST_ASSERT_TRUE(arm_state_should_return(&s));
+    arm_state_home(&s);
+    TEST_ASSERT_FALSE(arm_state_should_return(&s));
+}
+
+void test_arm_return_attempts_are_limited(void) {
+    arm_state_t s;
+    arm_state_leave(&s);
+    for (int i = 0; i < ARM_RETURN_ATTEMPTS; i++) {
+        TEST_ASSERT_TRUE(arm_state_should_return(&s));
+    }
+    TEST_ASSERT_FALSE(arm_state_should_return(&s));
+    arm_state_leave(&s);  // 새 명령이 오면 다시 시도할 수 있다
+    TEST_ASSERT_TRUE(arm_state_should_return(&s));
+}
+
+void test_servo_ramp_reaches_target_both_ways(void) {
+    TEST_ASSERT_EQUAL_INT(115, servo_ramp_angle(90, 140, 5, 10));
+    TEST_ASSERT_EQUAL_INT(140, servo_ramp_angle(90, 140, 10, 10));
+    TEST_ASSERT_EQUAL_INT(115, servo_ramp_angle(140, 90, 5, 10));
+    TEST_ASSERT_EQUAL_INT(90, servo_ramp_angle(140, 90, 10, 10));
+    TEST_ASSERT_EQUAL_INT(140, servo_ramp_angle(90, 140, 1, 0));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_parse_valid_commands);
@@ -87,5 +115,8 @@ int main(void) {
     RUN_TEST(test_offline_restart_after_limit);
     RUN_TEST(test_offline_time_resets_on_connect);
     RUN_TEST(test_offline_restart_disabled);
+    RUN_TEST(test_arm_returns_only_when_interrupted);
+    RUN_TEST(test_arm_return_attempts_are_limited);
+    RUN_TEST(test_servo_ramp_reaches_target_both_ways);
     return UNITY_END();
 }
