@@ -1,6 +1,7 @@
 #include "network.h"
 
 #include <stdbool.h>
+#include <stdio.h>
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -15,6 +16,7 @@
 
 #define TOPIC_SUB_SET      "robot/switch/set"
 #define TOPIC_PUB_GET      "robot/switch/get"
+#define TOPIC_PUB_STATUS   "robot/switch/status"
 
 #define OFFLINE_CHECK_S    30
 #define OFFLINE_RESTART_S  (CONFIG_SWITCHBOT_OFFLINE_RESTART_MIN * 60)
@@ -22,6 +24,32 @@
 static const char *TAG = "NETWORK";
 static esp_mqtt_client_handle_t mqtt_client = NULL;
 static volatile bool mqtt_connected = false;
+
+static const char *reset_reason_name(esp_reset_reason_t reason) {
+    switch (reason) {
+        case ESP_RST_POWERON:  return "poweron";
+        case ESP_RST_BROWNOUT: return "brownout";
+        case ESP_RST_SW:       return "software";
+        case ESP_RST_PANIC:    return "panic";
+        case ESP_RST_INT_WDT:
+        case ESP_RST_TASK_WDT:
+        case ESP_RST_WDT:      return "watchdog";
+        case ESP_RST_USB:      return "usb";
+        default:               return "other";
+    }
+}
+
+// 접속할 때마다 마지막 재부팅 원인과 켜진 뒤 지난 시간을 알린다.
+// uptime_s가 작으면 재부팅, 크면 재부팅 없이 네트워크만 끊겼다 붙은 것이다.
+// 나중에 구독해도 마지막 값을 볼 수 있게 retain으로 남긴다.
+static void publish_status(void) {
+    esp_reset_reason_t reason = esp_reset_reason();
+    char payload[80];
+    snprintf(payload, sizeof(payload), "{\"reset\":\"%s\",\"code\":%d,\"uptime_s\":%lld}",
+             reset_reason_name(reason), (int)reason,
+             (long long)(esp_timer_get_time() / 1000000));
+    esp_mqtt_client_publish(mqtt_client, TOPIC_PUB_STATUS, payload, 0, 0, 1);
+}
 
 // MQTT 이벤트 핸들러
 static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data) {
@@ -32,6 +60,7 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
             mqtt_connected = true;
             ESP_LOGI(TAG, "MQTT 브로커 접속 성공! 토픽 구독: %s", TOPIC_SUB_SET);
             esp_mqtt_client_subscribe(mqtt_client, TOPIC_SUB_SET, 0);
+            publish_status();
             break;
 
         case MQTT_EVENT_DATA: {
