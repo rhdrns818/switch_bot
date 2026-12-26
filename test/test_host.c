@@ -1,6 +1,7 @@
 #include "unity.h"
 #include "switch_parser.h"
 #include "servo_control.h"
+#include "recovery.h"
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -55,6 +56,25 @@ void test_press_mode_rejects_errors(void) {
     }
 }
 
+void test_offline_restart_after_limit(void) {
+    uint32_t offline_s = 0;
+    TEST_ASSERT_FALSE(recovery_offline_tick(false, 30, 90, &offline_s));
+    TEST_ASSERT_FALSE(recovery_offline_tick(false, 30, 90, &offline_s));
+    TEST_ASSERT_TRUE(recovery_offline_tick(false, 30, 90, &offline_s));
+}
+
+void test_offline_time_resets_on_connect(void) {
+    uint32_t offline_s = 60;
+    TEST_ASSERT_FALSE(recovery_offline_tick(true, 30, 90, &offline_s));
+    TEST_ASSERT_EQUAL_UINT32(0, offline_s);
+    TEST_ASSERT_FALSE(recovery_offline_tick(false, 30, 90, &offline_s));
+}
+
+void test_offline_restart_disabled(void) {
+    uint32_t offline_s = 100000;
+    TEST_ASSERT_FALSE(recovery_offline_tick(false, 30, 0, &offline_s));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_parse_valid_commands);
@@ -64,5 +84,8 @@ int main(void) {
     RUN_TEST(test_servo_out_of_bounds_clamping);
     RUN_TEST(test_press_mode_selects_command);
     RUN_TEST(test_press_mode_rejects_errors);
+    RUN_TEST(test_offline_restart_after_limit);
+    RUN_TEST(test_offline_time_resets_on_connect);
+    RUN_TEST(test_offline_restart_disabled);
     return UNITY_END();
 }

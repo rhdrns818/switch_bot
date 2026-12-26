@@ -34,6 +34,13 @@ menu "SwitchBot"
         range 100 3000
         default 500
 
+    config SWITCHBOT_OFFLINE_RESTART_MIN
+        int "Restart after this many minutes offline (0 = never)"
+        range 0 60
+        default 5
+        help
+            이 시간 동안 MQTT 브로커에 접속하지 못하면 스스로 재시작한다.
+
     config SWITCHBOT_LIGHT_SLEEP
         bool "Enable automatic light sleep on battery"
         default y

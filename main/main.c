@@ -5,6 +5,8 @@
 #include "freertos/queue.h"
 #include "esp_log.h"
 #include "esp_pm.h"
+#include "esp_system.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "nvs_flash.h"
 #include "esp_event.h"
@@ -13,6 +15,7 @@
 
 #include "switch_parser.h"
 #include "servo_control.h"
+#include "recovery.h"
 #include "secrets.h"  // WIFI_SSID, WIFI_PASS, MQTT_BROKER
 
 // 네트워크 및 하드웨어 설정
@@ -24,6 +27,9 @@
 #define SERVO_ANGLE_PRESS  CONFIG_SWITCHBOT_PRESS_ANGLE
 #define SERVO_MOVE_TIME_MS CONFIG_SWITCHBOT_MOVE_TIME_MS
 #define SERVO_QUEUE_LEN    4
+
+#define OFFLINE_CHECK_S    30
+#define OFFLINE_RESTART_S  (CONFIG_SWITCHBOT_OFFLINE_RESTART_MIN * 60)
 
 #if CONFIG_SWITCHBOT_PRESS_ON_TRUE
 #define PRESS_MODE       PRESS_ON_TRUE
@@ -37,6 +43,7 @@ static const char *TAG = "SWITCH_BOT";
 static esp_mqtt_client_handle_t mqtt_client = NULL;
 static QueueHandle_t servo_queue = NULL;
 static esp_pm_lock_handle_t servo_pm_lock = NULL;
+static volatile bool mqtt_connected = false;
 
 // 지정 각도로 이동하고 도달할 때까지 대기
 static esp_err_t servo_move(int angle) {
@@ -51,13 +58,20 @@ static esp_err_t servo_move(int angle) {
 static void servo_task(void *arg) {
     switch_command_t cmd;
 
-    // LEDC PWM은 APB 클럭 변경과 Light Sleep의 영향을 받으므로 서보가 움직이는 동안 막아 둔다
-    esp_pm_lock_acquire(servo_pm_lock);
-    if (servo_move(SERVO_ANGLE_REST) != ESP_OK) {
-        ESP_LOGE(TAG, "서보모터 초기 위치 정렬 실패");
+    // 전압 부족으로 재부팅된 직후 서보를 움직이면 전압이 다시 떨어져 재부팅이 반복된다.
+    // 스스로 재시작한 경우(ESP_RST_SW)에는 이미 대기 위치에 있으므로 움직일 필요가 없다.
+    esp_reset_reason_t reason = esp_reset_reason();
+    if (reason == ESP_RST_BROWNOUT || reason == ESP_RST_SW) {
+        ESP_LOGW(TAG, "초기 위치 정렬 생략 (재부팅 원인: %d)", reason);
+    } else {
+        // LEDC PWM은 APB 클럭 변경과 Light Sleep의 영향을 받으므로 서보가 움직이는 동안 막아 둔다
+        esp_pm_lock_acquire(servo_pm_lock);
+        if (servo_move(SERVO_ANGLE_REST) != ESP_OK) {
+            ESP_LOGE(TAG, "서보모터 초기 위치 정렬 실패");
+        }
+        servo_release();
+        esp_pm_lock_release(servo_pm_lock);
     }
-    servo_release();
-    esp_pm_lock_release(servo_pm_lock);
 
     while (true) {
         xQueueReceive(servo_queue, &cmd, portMAX_DELAY);
@@ -85,6 +99,7 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
 
     switch ((esp_mqtt_event_id_t)event_id) {
         case MQTT_EVENT_CONNECTED:
+            mqtt_connected = true;
             ESP_LOGI(TAG, "MQTT 브로커 접속 성공! 토픽 구독: %s", TOPIC_SUB_SET);
             esp_mqtt_client_subscribe(mqtt_client, TOPIC_SUB_SET, 0);
             break;
@@ -111,6 +126,7 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
         }
 
         case MQTT_EVENT_DISCONNECTED:
+            mqtt_connected = false;
             ESP_LOGW(TAG, "MQTT 브로커 연결 끊김");
             break;
 
@@ -136,6 +152,15 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
     }
 }
 
+// 오랫동안 브로커에 접속하지 못하면 재시작해 네트워크 상태를 초기화한다
+static void offline_check(void *arg) {
+    static uint32_t offline_s = 0;
+    if (recovery_offline_tick(mqtt_connected, OFFLINE_CHECK_S, OFFLINE_RESTART_S, &offline_s)) {
+        ESP_LOGE(TAG, "%lu초 동안 브로커에 접속하지 못해 재시작", (unsigned long)offline_s);
+        esp_restart();
+    }
+}
+
 void app_main(void) {
     // 1. NVS 초기화
     esp_err_t ret = nvs_flash_init();
@@ -151,6 +176,14 @@ void app_main(void) {
     servo_queue = xQueueCreate(SERVO_QUEUE_LEN, sizeof(switch_command_t));
     ESP_ERROR_CHECK(servo_queue != NULL ? ESP_OK : ESP_ERR_NO_MEM);
     ESP_ERROR_CHECK(xTaskCreate(servo_task, "servo_task", 3072, NULL, 5, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+
+    const esp_timer_create_args_t offline_timer_args = {
+        .callback = offline_check,
+        .name = "offline_check",
+    };
+    esp_timer_handle_t offline_timer = NULL;
+    ESP_ERROR_CHECK(esp_timer_create(&offline_timer_args, &offline_timer));
+    ESP_ERROR_CHECK(esp_timer_start_periodic(offline_timer, OFFLINE_CHECK_S * 1000000ULL));
 
     // 3. 네트워크 인터페이스 및 이벤트 루프 초기화
     ESP_ERROR_CHECK(esp_netif_init());
